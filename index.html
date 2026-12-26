@@ -320,38 +320,39 @@
     const gTop = d.gapY - d.size / 2, gBot = d.gapY + d.size / 2;
 
     ctx.save();
-    // solid wall, floor to ceiling, split by the doorway
+    // A solid slab spanning the hall, with the doorway as the only opening.
+    // Everything about this draw is about hard edges: the last version let a
+    // glow bleed past the slab, and a bleeding glow next to another wall is
+    // how two doorways turned into one smear.
     const grad = ctx.createLinearGradient(0, top, 0, bot);
-    grad.addColorStop(0, '#1b1726');
+    grad.addColorStop(0, '#15121f');
     grad.addColorStop(0.5, '#221d30');
-    grad.addColorStop(1, '#1b1726');
+    grad.addColorStop(1, '#15121f');
 
     ctx.fillStyle = grad;
     ctx.fillRect(0, -2000, W, Math.max(0, gTop - (-2000)));
     ctx.fillRect(0, gBot, W, 2000 + H);
 
-    // the leading face catches light: a hard edge so it reads as a slab
-    ctx.fillStyle = 'rgba(170,145,235,0.55)';
-    ctx.fillRect(0, gTop - 2, W, 2);
-    ctx.fillRect(0, gBot, W, 2);
+    // the slab's outer edges: hard bright lines, floor to ceiling, so the
+    // wall ends in a place you can see.
+    ctx.fillStyle = 'rgba(190,165,250,0.75)';
+    ctx.fillRect(0, top, W, 2);
+    ctx.fillRect(0, bot - 2, W, 2);
 
-    // side jamb: the thin slab edges of the opening, drawn dark against the hall
-    ctx.fillStyle = 'rgba(8,7,11,0.85)';
-    ctx.fillRect(0, gTop, W, 2);
-    ctx.fillRect(0, gBot - 2, W, 2);
+    // the doorway: a hard-edged opening. The lit lintel and threshold are the
+    // brightest horizontal marks on screen, because they are the target.
+    ctx.fillStyle = 'rgba(222,200,255,0.95)';
+    ctx.fillRect(0, gTop, W, 3);
+    ctx.fillRect(0, gBot - 3, W, 3);
 
-    // glow spilling out of the doorway, the way light would spill
+    // Inside the opening only: a glow that stops at the jamb. It is the one
+    // warm thing in a dark wall, so the hole reads before the wall does.
     const spill = ctx.createLinearGradient(0, gTop, 0, gBot);
-    spill.addColorStop(0, 'rgba(150,120,220,0.00)');
-    spill.addColorStop(0.5, 'rgba(160,130,235,0.16)');
-    spill.addColorStop(1, 'rgba(150,120,220,0.00)');
+    spill.addColorStop(0, 'rgba(150,120,220,0.06)');
+    spill.addColorStop(0.5, 'rgba(165,135,240,0.20)');
+    spill.addColorStop(1, 'rgba(150,120,220,0.06)');
     ctx.fillStyle = spill;
-    ctx.fillRect(0, gTop, W, gBot - gTop);
-
-    // the threshold of the opening: lit both ends
-    ctx.fillStyle = 'rgba(205,178,255,0.9)';
-    ctx.fillRect(0, gTop - 1, W, 3);
-    ctx.fillRect(0, gBot - 2, W, 3);
+    ctx.fillRect(0, gTop + 3, W, Math.max(0, gBot - gTop - 6));
 
     ctx.restore();
   }
