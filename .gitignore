@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+.env.*
+*.pem
+*.key
+.gradle/
+build/
+local.properties
+*.apk
+*.aab
+node_modules/
+.DS_Store
