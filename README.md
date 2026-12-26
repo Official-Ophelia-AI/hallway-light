@@ -66,6 +66,31 @@ Four real bugs, then a fifth that was mine and not the game's.
    the game. When the number does not move at all while the code does, the
    number is the bug.
 
+## Rooms that ram into you (Dec 26)
+
+Okia reported the hall was illegible once walls got close together and that
+some joins were impossible. Both were real, and the cause was the same thing:
+each wall was generated independently from the one before it, with a gap in
+between. Two walls close enough together read as one wall with a doorway in a
+place that does not exist, and the reach check only ever looked at one
+doorway at a time.
+
+How it works now:
+- Walls no longer share a passage. Each wall is a full slab across the hall
+  with one doorway. They march in a single file with room to breathe.
+- If two walls are within breathing room, the second is dropped. Past that
+  distance the old layout is the old layout.
+- The doorway you must reach is the nearest one ahead. There is always at
+  least two on screen, and walls never overlap: `WALL` (26px) is hard-capped
+  against the gap too, so the wall's thickness can never swallow a doorway.
+- The doorway you must reach is the nearest one ahead. There is always at
+  least two on screen, and they read: solid slab, lit lintel and threshold,
+  glow spilling through the hole.
+- Collision is only the slab you are actually standing in. The light's
+  centre decides; no radius, no grazing, no sliver after the doorway.
+
+`bot_playtest.js` plays the same rules the thumb does. A wide margin.
+
 ## Notes for whoever picks this up
 - The wall is a wall. If you are touching it and you are not in the doorway,
   you are dead, whether or not it has been counted.
