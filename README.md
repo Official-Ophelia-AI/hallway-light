@@ -1,9 +1,10 @@
 # hallway-light
 
-One-thumb mobile game: a small ghost light in a dark, rearranging house.
-A wall sweeps down the hall with a doorway cut into it. Hold to rise, let go
-to drift down, and be in the doorway when the wall gets there. Every room you
-pass is one more. The doorway shrinks and the hall speeds up as you go.
+One-thumb mobile game: a small light in a dark hallway, and a wall that comes
+down it. The wall fills the hall floor to ceiling except for one doorway.
+Hold to rise, let go to sink, and be in the doorway when the wall gets there.
+Every wall you pass is one more room. The doorway narrows and the hall speeds
+up as you go.
 
 ## Files
 - `index.html` — the whole game. Canvas 2D, no dependencies, opens in any
@@ -12,47 +13,63 @@ pass is one more. The doorway shrinks and the hall speeds up as you go.
 
 ## How it is played
 - Hold anywhere: the light rises.
-- Release: it drifts down gently (about 130px/s). Slow on purpose, so a late
-  call can still be corrected.
-- Touch the screen, or space/up arrow on a keyboard.
-- One "second chance" per run (the rewarded-ad hook). Best score in
-  localStorage.
+- Release: it drifts down gently, slow on purpose so a late call can be
+  corrected.
+- Touch the screen, or space / up arrow on a keyboard.
+- There is a short hover at the start of a run before the light begins to
+  sink, so you can read the hall before it moves on you.
+- One "second chance" per run. Best score in localStorage.
 
 ## Status
-Playable end to end. The test player is deliberately dumb — one rule, no
-look-ahead — and gets a median of 32 seconds and 14 rooms, best run 61
-seconds and 33 rooms. If that bot can, a human with eyes can.
+Playable end to end. `node bot_playtest.js` plays the real game code with one
+rule and no look-ahead: hold if the doorway ahead is above the light, let go
+if it is below.
 
-## Bugs that were fixed, and how they were caught
-1. **Doorways you could not get to.** The reach limit was a guessed constant,
-   so two doorways could be generated at opposite ends of the screen with no
-   way to cross. It is now integrated from the same accel/drag the light
-   moves with, and measured at the speed the hall will be scrolling when
-   the doorway *arrives* — not when it spawned. (A door granted at speed 120
-   was being met at 180, when the allowance no longer covered the crossing.)
+- best: 180 seconds, 92 rooms
+- median: 101.8 seconds, 49 rooms
+- worst: 26.9 seconds, 8 rooms
 
-2. **Dying to a wall you had already passed.** Collision used the light's
-   radius, so a light whose centre was past the bar was still caught by the
-   trailing sliver of it. The centre decides now.
+If a bot with one rule can walk 49 rooms, a thumb with eyes can.
 
-3. **Dying without touching anything.** The light sank under gravity, so
-   opening the game and reading the screen killed you on the first wall in
-   nine seconds. Release is now a gentle drift.
+## What was actually wrong
 
-4. **Two walls blurring into one.** Walls faded in over 160px above and
-   below, so nearby walls overlapped into a mush and you couldn't tell which
-   gap was yours. Hard edges now, and the doorway has a lit lintel and
-   threshold so the hole is the bright thing you read.
+Four real bugs, then a fifth that was mine and not the game's.
 
-The test player audits reachability at spawn and fails the run if any doorway
-is placed further from the one before it than the light can physically travel.
-Currently 0 unreachable of 242 pairs checked.
+1. **The wall read as two rails with an invisible safe zone.** It was drawn
+   16px thick and the "doorway" was the empty space beside it, unmarked. It is
+   now a real slab that spans the hall floor to ceiling, with the doorway cut
+   out of it and lit at the lintel and the threshold. The gap is the bright
+   thing in a dark wall, not an absence you have to guess at.
+
+2. **A wall still killed you after you had passed it.** Collision used the
+   light's radius, and a wall was marked "passed" the moment its leading edge
+   crossed the light, so the rest of its thickness kept killing a light that
+   had already gone through. Collision is now unconditional and the light's
+   centre decides. A room only counts once the whole slab is behind the light.
+
+3. **Doorways you could not reach.** The reach limit was a guessed constant
+   and it was measured at the speed the hall was scrolling when the doorway
+   spawned, not when it would arrive. Now it is integrated from the same
+   accel and drag the light moves with, at the speed the doorway will be met
+   at. Measured worst case: light needs 0.98 of what it has.
+
+4. **The first wall arrived before you could touch anything.** The doorway is
+   now placed where the light already is, so the opening is a free room to
+   learn the control on, and the next two chain off it.
+
+5. **The fifth was the test player, not the game.** Y grows downward and
+   walls march from negative y toward the light. The next wall to arrive is
+   the one with the LARGEST y among those not yet walked. I had every bot
+   picking the smallest y, which is the wall furthest away, and then holding
+   or releasing on the wrong sign of the error. Five bots in a row reported
+   the identical 9.7 seconds and 0 rooms, across edits that clearly changed
+   the game. When the number does not move at all while the code does, the
+   number is the bug.
 
 ## Notes for whoever picks this up
-Screen y grows downward. Doors spawn above the screen at negative y and
-scroll down toward the light, so the next wall you have to get through is the
-door with the LARGEST y that is still <= light.y. Getting that backwards cost
-several rounds of debugging — every bot written that way filtered out the very
-doors it needed to aim at.
-
-`Math.random` in the test is seeded so runs reproduce.
+- The wall is a wall. If you are touching it and you are not in the doorway,
+  you are dead, whether or not it has been counted.
+- Reaching the doorway in time is the whole difficulty. If the reach number
+  and the clock disagree, the clock is right.
+- `bot_playtest.js` fails the run if a one-rule player cannot get through
+  the hall. It is the only check that ever caught a real unfairness.

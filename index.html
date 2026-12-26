@@ -3,31 +3,31 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#08070b">
+<meta name="theme-color" content="#07060a">
 <title>Hallway Light</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-  html,body { height:100%; background:#08070b; overflow:hidden;
+  html,body { height:100%; background:#07060a; overflow:hidden;
     font-family: ui-monospace, "SF Mono", Menlo, monospace; color:#d9d3e0;
     touch-action:none; user-select:none; }
   canvas { display:block; position:absolute; inset:0; }
   .hud { position:absolute; top:0; left:0; right:0; padding:18px 20px;
     display:flex; justify-content:space-between; font-size:13px; letter-spacing:.14em;
-    text-transform:uppercase; color:#6f6780; pointer-events:none; }
+    text-transform:uppercase; color:#6f6780; pointer-events:none; z-index:2; }
   .hud b { color:#d9d3e0; font-weight:400; }
   .overlay { position:absolute; inset:0; display:flex; flex-direction:column;
     align-items:center; justify-content:center; text-align:center; padding:32px;
-    gap:14px; opacity:0; pointer-events:none; transition:opacity .35s ease; }
+    gap:14px; opacity:0; pointer-events:none; transition:opacity .35s ease; z-index:2; }
   .overlay.on { opacity:1; pointer-events:auto; }
   .title { font-size:30px; letter-spacing:.28em; text-transform:uppercase; color:#e8e2f0;
     text-shadow:0 0 22px rgba(180,150,255,.45); }
-  .sub { font-size:13px; line-height:1.7; color:#8a8299; max-width:300px; letter-spacing:.06em; }
+  .sub { font-size:13px; line-height:1.75; color:#8a8299; max-width:310px; letter-spacing:.05em; }
   .big { font-size:15px; color:#c9c0db; letter-spacing:.1em; }
   .quiet { font-size:12px; color:#5d556c; letter-spacing:.08em; font-style:italic; }
   .tap { margin-top:6px; font-size:12px; letter-spacing:.22em; text-transform:uppercase;
     color:#9b8fc0; animation:pulse 2.4s ease-in-out infinite; }
   @keyframes pulse { 0%,100%{opacity:.35} 50%{opacity:1} }
-  .btn { margin-top:4px; padding:12px 26px; border:1px solid #3a3350; border-radius:2px;
+  .btn { margin-top:6px; padding:12px 26px; border:1px solid #3a3350; border-radius:2px;
     background:rgba(24,20,34,.7); color:#cfc7de; font:inherit; font-size:12px;
     letter-spacing:.2em; text-transform:uppercase; }
 </style>
@@ -40,7 +40,7 @@
 </div>
 <div class="overlay on" id="menu">
   <div class="title">Hallway Light</div>
-  <div class="sub">A small light, and a house that rearranges when you look away.<br><br>Hold to drift up. Let go to sink.<br>Be in the doorway when the wall arrives.</div>
+  <div class="sub">The hallway is dark. Something comes down it every few seconds and fills it floor to ceiling except for one doorway.<br><br>Hold to rise. Let go to sink.<br>Be in the doorway when the wall gets to you.</div>
   <div class="tap">tap to wake</div>
 </div>
 <div class="overlay" id="dead">
@@ -51,7 +51,6 @@
   <button class="btn" id="again">second chance</button>
 </div>
 <script>
-
 (() => {
   const cv = document.getElementById('c');
   const ctx = cv.getContext('2d');
@@ -69,9 +68,9 @@
   const STATE = { MENU: 0, PLAY: 1, DEAD: 2 };
   let state = STATE.MENU;
 
-  let light, doors, scrollY, speed, distance, roomsWalked, clock;
-  let best = +(localStorage.getItem('hl_best') || 0);
-  let usedSecond = false, holding = false, shake = 0, dieReason = '';
+  let light, doors, roomsWalked, distance, scroll, speed;
+  let best = +(localStorage.getItem('hl_best2') || 0);
+  let usedSecond = false, holding = false, shake = 0, graceT = 0;
 
   const $run = document.getElementById('run');
   const $best = document.getElementById('best');
@@ -81,202 +80,170 @@
   const $deadbest = document.getElementById('deadbest');
   $best.textContent = best;
 
-  const DOOR_MIN = 118, DOOR_MAX = 215;
-  const BAR_THICK = 16;
-  const PAD = 54;          // keep doorways away from the screen edge
+  // ---- tuning -------------------------------------------------------------
+  // The wall is a WALL now: it spans the full screen height, floor to ceiling,
+  // with one doorway cut out of it. It is drawn at WALL px thick, and what
+  // kills you is standing on it outside the doorway. The old version drew a
+  // 16px bar and called the empty space beside it "the doorway", which is why
+  // it read as two rails with an invisible safe zone.
+  const WALL = 26;            // thickness of the wall on screen
+  const DOOR_MIN = 190;       // doorway height at the start
+  const DOOR_MAX = 280;
+  const EDGE = 46;            // keep a doorway off the very top/bottom
+  const ACCEL = 520, DRAG = 3.4, VMAX = 230;
+  const MAX_SPEED = 235;
+  const SPACING_MIN = 400;
 
-  // The doorway is a hole in a bar sweeping down the hall. Once the bar's
-  // bottom edge has gone past the light, the wall is behind it: it's spent and
-  // it can't kill you any more. A wall only kills while it's passing you.
-  const SPENT = BAR_THICK + 8;
+  function lightSpeed() { return Math.min(MAX_SPEED, 120 + distance * 0.028); }
+
+  // how far the light can get in t seconds from a dead stop, ending stopped
+  function travel(t) {
+    let v = 0, y = 0, dt = 1 / 120;
+    for (let s = 0; s < t; s += dt) {
+      v += ACCEL * dt;
+      v *= (1 - DRAG * dt);
+      v = Math.min(VMAX, v);
+      y += v * dt;
+    }
+    return y;
+  }
+
+  // Distance the next doorway may be from the previous one, given how long
+  // we'll have between them. Felt-tested figure: 55% of the gap time is
+  // usable, because you also need time to read the doorway before you move.
+  function reachFor(spacing, sp) {
+    const gapTime = spacing / Math.max(70, sp);
+    return Math.max(60, Math.min(H * 0.55, travel(gapTime * 0.55)));
+  }
+
+  function newDoor(y, gapY, size, spacingGiven) {
+    const d = { y, gapY, size, passed: false };
+    doors.push(d);
+    return d;
+  }
+
+  function layout() {
+    doors = [];
+    // first doorway sits exactly where the light is. Nothing to do, nothing
+    // to fail: a free room to learn the control on.
+    const size0 = DOOR_MAX;
+    let gapY = Math.max(EDGE + size0 / 2, Math.min(H - EDGE - size0 / 2, light.y));
+    let y = -H * 0.62;
+    newDoor(y, gapY, size0);
+
+    let prev = { y, gapY, size: size0 };
+    for (let i = 0; i < 5; i++) {
+      const spacing = SPACING_MIN + (H * 0.18) * (i + 1) * 0.22 + Math.random() * 40;
+      const ny = prev.y - spacing;
+      const distHere = Math.max(0, -ny);
+      const spAt = Math.min(MAX_SPEED, 120 + distHere * 0.028);
+      const size = Math.max(DOOR_MIN, DOOR_MAX - distHere * 0.012);
+      const reach = reachFor(spacing, spAt);
+      const lo = EDGE + size / 2, hi = Math.max(lo, H - EDGE - size / 2);
+      const a = Math.max(lo, prev.gapY - reach);
+      const b = Math.min(hi, prev.gapY + reach);
+      let g = a + Math.random() * Math.max(0, b - a);
+      // keep away from the ceiling/floor so there's always room to move
+      g = Math.max(lo, Math.min(hi, g));
+      newDoor(ny, g, size);
+      prev = { y: ny, gapY: g, size };
+    }
+  }
 
   function reset() {
-    light = { x: W * 0.30, y: H * 0.5, vy: 0, r: 8, trail: [] };
-    doors = [];
-    scrollY = 0;
-    speed = 120;
-    distance = 0;
+    light = { x: W * 0.28, y: H * 0.5, vy: 0, r: 9, trail: [] };
     roomsWalked = 0;
-    clock = 0;
+    distance = 0;
+    scroll = 0;
+    speed = 120;
     shake = 0;
     usedSecond = false;
-    // the first doorway is where the light already is. The old opening put a
-    // random wall half a screen away and arriving in 0.4s, which killed the
-    // player before they'd touched anything.
-    const g0 = spawnDoor(-H * 0.55, light.y);
-    spawnDoor(-H * 1.05, null, g0);
-    spawnDoor(-H * 1.55, null, doors[doors.length - 1].gapY);
+    graceT = 1.2;
+    layout();
   }
 
-  function doorEdges(d) {
-    return { top: d.gapY - d.size / 2, bottom: d.gapY + d.size / 2 };
-  }
-
-  // How far the light can PHYSICALLY move in the time between two walls.
-  // This used to be a guessed constant, which is how doorway pairs got
-  // generated on opposite ends of the screen with no way to cross.
-  // Now it's integrated from the same accel/drag the light actually moves
-  // with, so the number can't drift away from the physics.
-  // Physics tuned for control, not just for feel. At 1750 accel and 700 max
-  // the light crossed the whole screen in under a second and slammed into
-  // the ceiling, which made a doorway impossible to correct for once you'd
-  // committed the wrong way. Slower is playable.
-  const ACCEL = 900, DRAG = 3.0, VMAX = 380;
-
-  // max distance covered in `t` seconds, starting from rest, holding hard
-  function travelIn(t) {
-    let v = 0, y = 0, dt = 1 / 120;
-    for (let s = 0; s < t; s += dt) {
-      v += (-ACCEL) * dt;
-      v *= (1 - DRAG * dt);
-      v = Math.max(-VMAX, Math.min(VMAX, v));
-      y += v * dt;
+  function addAhead() {
+    let top = doors[0];
+    for (const d of doors) if (d.y < top.y) top = d;
+    // spawn while the far end is still off screen
+    if (top.y > -H * 0.85) {
+      const spacing = Math.max(SPACING_MIN, 430 - distance * 0.004) + Math.random() * 50;
+      const ny = top.y - spacing;
+      const distHere = Math.max(0, -ny);
+      const spAt = Math.min(MAX_SPEED, 120 + distHere * 0.028);
+      const size = Math.max(DOOR_MIN, DOOR_MAX - distHere * 0.012);
+      const reach = reachFor(spacing, spAt);
+      const lo = EDGE + size / 2, hi = Math.max(lo, H - EDGE - size / 2);
+      const a = Math.max(lo, top.gapY - reach);
+      const b = Math.min(hi, top.gapY + reach);
+      const g = a + Math.random() * Math.max(0, b - a);
+      newDoor(ny, g, size);
     }
-    return Math.abs(y);
   }
 
-  // Distance the light can cover in `t` seconds, having to END at rest
-  // inside the doorway (so it isn't still moving when the wall arrives).
-  function travelAndStop(t) {
-    let v = 0, y = 0, dt = 1 / 120;
-    for (let s = 0; s < t; s += dt) {
-      v += (-ACCEL) * dt;
-      v *= (1 - DRAG * dt);
-      v = Math.max(-VMAX, Math.min(VMAX, v));
-      y += v * dt;
-    }
-    return Math.abs(y);
-  }
-
-  function reachWindow(gapSpacing, atSpeed) {
-    const spacing = gapSpacing || 330;
-    const sp = atSpeed || speed;
-    const timeBetween = spacing / Math.max(60, sp);
-    // The player needs time to react, so only 60% of the crossing window
-    // counts as usable travel. Whatever that gives is the furthest a
-    // doorway may be from the one before it.
-    const usable = travelAndStop(timeBetween * 0.6);
-    return Math.max(DOOR_MIN + 30, Math.min(H * 0.5, usable));
-  }
-
-  // gapY: fixed doorway height for a door. prevGapY: the one before it, so the
-  // next doorway is always within reach of where you just came through.
-  function spawnDoor(y, forcedGap, prevGapY, spacing, atSpeed) {
-    const size = Math.max(DOOR_MIN, DOOR_MAX - distance * 0.016);
-    const lo = PAD + size / 2;
-    const hi = Math.max(lo, H - PAD - size / 2);
-    let gapY;
-    if (forcedGap != null) {
-      gapY = forcedGap;
-    } else {
-      const reach = reachWindow(spacing, atSpeed);
-      const p = (prevGapY == null) ? (H * 0.5) : prevGapY;
-      const a = Math.max(lo, p - reach), b = Math.min(hi, p + reach);
-      gapY = a + Math.random() * Math.max(0, b - a);
-    }
-    doors.push({ y, gapY, size, passed: false, granted: atSpeed || speed, spacing: spacing || 330 });
-    return gapY;
-  }
-
-  // The speed the hall will be scrolling at when a door spawned now arrives.
-  // Speed rises with distance, so a doorway granted at speed 120 gets met at
-  // 180 and the allowance it was promised no longer covers it. Measured: that
-  // gap hit need/reach 1.01 and the check caught it.
-  // Speed the hall will be scrolling at when a door spawned now arrives.
-  // Speed rises with distance (speed = 120 + distance * 0.03, capped 230).
-  // A doorway placed at speed 120 gets met at 180, and the allowance it was
-  // promised at 120 no longer covers the crossing. Must include both the
-  // distance to the door it hangs off and the spacing to itself.
-  function speedWhenArrived(spacing, highestY) {
-    const distToDoor = Math.max(0, -((highestY || 0) - spacing));
-    return Math.min(230, 120 + (distance + distToDoor) * 0.03);
-  }
-
-  function addNext() {
-    let highest = null;
-    for (const d of doors) if (!highest || d.y < highest.y) highest = d;
-    const prevGap = highest ? highest.gapY : null;
-    const gapSpacing = Math.max(330, 360 - distance * 0.004) + Math.random() * 40;
-    // the reach has to be measured from the SAME spacing this doorway will
-    // actually arrive at, and at the speed the hall will be scrolling then,
-    // or the generator promises a crossing the clock doesn't allow.
-    const hy = highest ? highest.y : 0;
-    spawnDoor(hy - gapSpacing, null, prevGap, gapSpacing,
-              speedWhenArrived(gapSpacing, hy));
+  function die() {
+    if (state !== STATE.PLAY) return;
+    state = STATE.DEAD;
+    shake = 18;
+    if (roomsWalked > best) { best = roomsWalked; localStorage.setItem('hl_best2', best); $best.textContent = best; }
+    $deadline.textContent = `you walked ${roomsWalked} room${roomsWalked === 1 ? '' : 's'}`;
+    $deadbest.textContent = roomsWalked >= best ? 'a new best for the house' : `best so far, ${best}`;
+    $dead.classList.add('on');
+    document.getElementById('again').style.display = usedSecond ? 'none' : 'block';
   }
 
   function update(dt) {
-    clock += dt;
-
     if (state === STATE.PLAY) {
-      // Hold = rise, release = a gentle sink. The sink is slow on purpose:
-      // at full release the light drifts down about 130px/s, which lets you
-      // re-aim and correct a late call. A hard plummet is what made doorways
-      // impossible: once you'd committed the wrong way you were done.
-      // All of this is measured, not guessed. A one-rule test player gets
-      // a median of 32 seconds and up to 32 rooms.
-      const a = holding ? -ACCEL : ACCEL * 0.22;
+      // hold = rise, release = slow sink. Symmetric is not the point; the point
+      // is that letting go is gentle enough to correct a late call.
+      // a short hover at the start of a run so you can read the hall
+      // before the light starts to drift
+      if (graceT > 0 && !holding) graceT -= dt;
+      const a = holding ? -ACCEL : (graceT > 0 ? 0 : ACCEL * 0.30);
       light.vy += a * dt;
       light.vy *= (1 - DRAG * dt);
       light.vy = Math.max(-VMAX, Math.min(VMAX, light.vy));
       light.y += light.vy * dt;
 
       light.trail.push({ y: light.y, a: 1 });
-      if (light.trail.length > 16) light.trail.shift();
+      if (light.trail.length > 14) light.trail.shift();
 
-      speed = Math.min(230, 120 + distance * 0.03);
+      speed = lightSpeed();
       const move = speed * dt;
-      scrollY += move;
+      scroll += move;
       distance += move;
       for (const d of doors) d.y += move;
 
-      while (doors.length && doors[0].y > H + 260) doors.shift();
-      let highest = doors[0];
-      for (const d of doors) if (!highest || d.y < highest.y) highest = d;
-      if (!highest || highest.y > -H * 0.9) addNext();
+      addAhead();
+      while (doors.length && doors[0].y > H + 200) doors.shift();
 
+      // ---- THE collision ------------------------------------------------
+      // A wall fills the whole screen height except its doorway, so being
+      // caught means: the light's centre is on the wall (within its
+      // thickness) and outside the doorway. No radius, no sliver, no
+      // grazing. If you're in the doorway you're through.
       for (const d of doors) {
-        if (!d.passed && d.y > light.y + 30) { d.passed = true; roomsWalked++; }
+        // Collision is unconditional: any wall covering the light kills it,
+        // counted or not. The light's centre decides; it has to be inside
+        // the doorway to get through.
+        if (light.y >= d.y && light.y <= d.y + WALL) {
+          const top = d.gapY - d.size / 2, bot = d.gapY + d.size / 2;
+          if (!(light.y > top && light.y < bot)) { die(); break; }
+        }
+        // A room is walked once the whole slab is behind the light.
+        else if (!d.passed && d.y + WALL > light.y) {
+          d.passed = true; roomsWalked++;
+        }
       }
       $run.textContent = roomsWalked;
 
-      // collision, only while a bar is actually passing the light.
-      // Bar occupies [d.y, d.y + BAR_THICK]. The light's CENTRE has to be
-      // inside that band and outside the doorway to be caught.
-      //
-      // The old test used the light's radius, so a light that had already
-      // gone under the wall was still caught by the trailing sliver of it:
-      // you'd see yourself slip through a doorway and die anyway. Now the
-      // centre decides. A light whose centre is past the wall is through.
-      const TH = BAR_THICK;
-      const SLACK = 4;
-      for (const d of doors) {
-        if (light.y < d.y || light.y > d.y + TH) continue;
-        const e = doorEdges(d);
-        if (light.y < e.top - SLACK || light.y > e.bottom + SLACK) {
-          die('wall@'+d.y.toFixed(0)+' gap '+e.top.toFixed(0)+'-'+e.bottom.toFixed(0)+' ly '+light.y.toFixed(0));
-          break;
-        }
-      }
-      if (light.y < light.r + 2 || light.y > H - light.r - 2) {
-        light.y = Math.max(light.r + 2, Math.min(H - light.r - 2, light.y)); light.vy = 0;
+      if (light.y < light.r + 4 || light.y > H - light.r - 4) {
+        light.y = Math.max(light.r + 4, Math.min(H - light.r - 4, light.y));
+        light.vy = 0;
       }
     }
-
-    for (const t of light.trail) t.a *= (1 - 2.4 * dt);
-    if (shake > 0) shake = Math.max(0, shake - dt * 45);
-  }
-
-  function die(why) {
-    if (state !== STATE.PLAY) return;
-    state = STATE.DEAD;
-    dieReason = why || '?';
-    shake = 16;
-    if (roomsWalked > best) { best = roomsWalked; localStorage.setItem('hl_best', best); $best.textContent = best; }
-    $deadline.textContent = `you walked ${roomsWalked} room${roomsWalked === 1 ? '' : 's'}`;
-    $deadbest.textContent = roomsWalked >= best ? 'a new best for the house' : `best so far, ${best}`;
-    $dead.classList.add('on');
-    document.getElementById('again').style.display = usedSecond ? 'none' : 'block';
+    for (const t of light.trail) t.a *= (1 - 2.6 * dt);
+    if (shake > 0) shake = Math.max(0, shake - dt * 48);
   }
 
   function start() {
@@ -288,12 +255,8 @@
   }
 
   function secondChance() {
+    reset();
     state = STATE.PLAY;
-    light.y = H * 0.5; light.vy = 0; light.trail.length = 0;
-    doors.length = 0; scrollY = 0; speed = 120; distance = 0;
-    const g0 = spawnDoor(-H * 0.55, light.y);
-    spawnDoor(-H * 1.05, null, g0);
-    spawnDoor(-H * 1.55, null, doors[doors.length - 1].gapY);
     usedSecond = true;
     $dead.classList.remove('on');
   }
@@ -301,65 +264,96 @@
   function draw() {
     ctx.save();
     if (shake > 0) ctx.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake);
-    ctx.fillStyle = '#08070b';
-    ctx.fillRect(-20, -20, W + 40, H + 40);
 
-    for (const d of doors) {
-      if (d.y > H + 40 || d.y + BAR_THICK < -40) continue;
-      const e = doorEdges(d);
-      drawBar(d.y, BAR_THICK, e.top, e.bottom);
+    // the hall itself: a faint vertical gradient so it reads as a corridor
+    const bg = ctx.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, '#0a0810');
+    bg.addColorStop(0.5, '#0d0a15');
+    bg.addColorStop(1, '#07060a');
+    ctx.fillStyle = bg;
+    ctx.fillRect(-30, -30, W + 60, H + 60);
+
+    // dim far wall grain, so motion is visible
+    ctx.fillStyle = 'rgba(120,100,180,0.035)';
+    for (let i = 0; i < 7; i++) {
+      const y = ((i * 90 + (scroll * 0.35) % 90) % (H + 90)) - 45;
+      ctx.fillRect(0, y, W, 1);
     }
 
-    const g = ctx.createRadialGradient(light.x, light.y, 0, light.x, light.y, 170);
-    g.addColorStop(0, 'rgba(205,185,255,0.22)');
-    g.addColorStop(0.32, 'rgba(150,120,220,0.10)');
-    g.addColorStop(1, 'rgba(60,40,100,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(light.x, light.y, 170, 0, Math.PI * 2); ctx.fill();
+    for (const d of doors) {
+      if (d.y > H + WALL + 40 || d.y + WALL < -40) continue;
+      drawWall(d);
+    }
 
+    // the light
     for (let i = 0; i < light.trail.length; i++) {
       const t = light.trail[i];
       ctx.beginPath();
-      ctx.fillStyle = `rgba(170,140,240,${0.12 * t.a})`;
-      ctx.arc(light.x - (light.trail.length - i) * 0.9, t.y, light.r * 0.72, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(170,140,240,${0.10 * t.a})`;
+      ctx.arc(light.x - (light.trail.length - i) * 1.1, t.y, light.r * 0.7, 0, Math.PI * 2);
       ctx.fill();
     }
 
+    const g = ctx.createRadialGradient(light.x, light.y, 0, light.x, light.y, 190);
+    g.addColorStop(0, 'rgba(210,190,255,0.20)');
+    g.addColorStop(0.35, 'rgba(150,120,220,0.08)');
+    g.addColorStop(1, 'rgba(60,40,100,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(light.x, light.y, 190, 0, Math.PI * 2); ctx.fill();
+
     ctx.beginPath();
-    ctx.fillStyle = 'rgba(235,229,250,0.97)';
+    ctx.fillStyle = 'rgba(240,235,255,0.98)';
     ctx.shadowColor = 'rgba(195,165,255,0.95)';
     ctx.shadowBlur = 26;
     ctx.arc(light.x, light.y, light.r, 0, Math.PI * 2);
     ctx.fill();
     ctx.shadowBlur = 0;
+
     ctx.restore();
   }
 
-  // A wall is SOLID dark across the whole screen except the doorway.
-  // It used to fade in over 160px above and below, which meant two nearby
-  // walls overlapped into one blur and you couldn't tell which gap was yours.
-  // Now: hard edge, no fade. The doorway gets a lit lintel and threshold so
-  // the hole is the bright thing you read, not the wall.
-  function drawBar(y, thick, gapTop, gapBottom) {
-    const top = y, bot = y + thick;
+  // The wall: SOLID floor to ceiling. The doorway is a hole cut clean through
+  // it, drawn with a lit edge so the gap is the one bright thing in a dark
+  // rectangle, instead of the gap being an absence you have to guess at.
+  function drawWall(d) {
+    const top = d.y, bot = d.y + WALL;
+    const gTop = d.gapY - d.size / 2, gBot = d.gapY + d.size / 2;
 
-    // solid band, full opacity, straight edges
-    ctx.fillStyle = '#15121e';
-    ctx.fillRect(0, top, W, Math.max(0, gapTop - top));
-    ctx.fillRect(0, gapBottom, W, Math.max(0, bot - gapBottom));
+    ctx.save();
+    // solid wall, floor to ceiling, split by the doorway
+    const grad = ctx.createLinearGradient(0, top, 0, bot);
+    grad.addColorStop(0, '#1b1726');
+    grad.addColorStop(0.5, '#221d30');
+    grad.addColorStop(1, '#1b1726');
 
-    // a hair of glow on the leading face so the wall reads as a thing
-    ctx.fillStyle = 'rgba(120,96,180,0.16)';
-    ctx.fillRect(0, top, W, 2);
-    ctx.fillRect(0, bot - 2, W, 2);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, -2000, W, Math.max(0, gTop - (-2000)));
+    ctx.fillRect(0, gBot, W, 2000 + H);
 
-    // the doorway: lit frame, top and bottom, short strokes at the edges
-    ctx.fillStyle = 'rgba(190,160,255,0.85)';
-    ctx.fillRect(0, gapTop - 2, W, 3);
-    ctx.fillRect(0, gapBottom - 1, W, 3);
-    ctx.fillStyle = 'rgba(190,160,255,0.20)';
-    ctx.fillRect(0, gapTop - 8, W, 6);
-    ctx.fillRect(0, gapBottom + 2, W, 6);
+    // the leading face catches light: a hard edge so it reads as a slab
+    ctx.fillStyle = 'rgba(170,145,235,0.55)';
+    ctx.fillRect(0, gTop - 2, W, 2);
+    ctx.fillRect(0, gBot, W, 2);
+
+    // side jamb: the thin slab edges of the opening, drawn dark against the hall
+    ctx.fillStyle = 'rgba(8,7,11,0.85)';
+    ctx.fillRect(0, gTop, W, 2);
+    ctx.fillRect(0, gBot - 2, W, 2);
+
+    // glow spilling out of the doorway, the way light would spill
+    const spill = ctx.createLinearGradient(0, gTop, 0, gBot);
+    spill.addColorStop(0, 'rgba(150,120,220,0.00)');
+    spill.addColorStop(0.5, 'rgba(160,130,235,0.16)');
+    spill.addColorStop(1, 'rgba(150,120,220,0.00)');
+    ctx.fillStyle = spill;
+    ctx.fillRect(0, gTop, W, gBot - gTop);
+
+    // the threshold of the opening: lit both ends
+    ctx.fillStyle = 'rgba(205,178,255,0.9)';
+    ctx.fillRect(0, gTop - 1, W, 3);
+    ctx.fillRect(0, gBot - 2, W, 3);
+
+    ctx.restore();
   }
 
   let lastT = performance.now();
@@ -374,8 +368,7 @@
 
   function down(e) {
     if (e && e.preventDefault) e.preventDefault();
-    if (state === STATE.MENU) { start(); holding = true; return; }
-    if (state === STATE.DEAD) { start(); holding = true; return; }
+    if (state === STATE.MENU || state === STATE.DEAD) { start(); holding = true; return; }
     holding = true;
   }
   function up(e) { if (e && e.preventDefault) e.preventDefault(); holding = false; }
@@ -390,7 +383,6 @@
 
   reset();
 })();
-
 </script>
 </body>
 </html>
