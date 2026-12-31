@@ -71,6 +71,7 @@
   let light, doors, roomsWalked, distance, scroll, speed;
   let best = +(localStorage.getItem('hl_best2') || 0);
   let usedSecond = false, holding = false, shake = 0, graceT = 0;
+  let lastRooms = 0;
 
   const $run = document.getElementById('run');
   const $best = document.getElementById('best');
@@ -151,7 +152,7 @@
   }
 
   function reset() {
-    light = { x: W * 0.28, y: H * 0.5, vy: 0, r: 9, trail: [] };
+    light = { x: W * 0.28, y: H * 0.5, vy: 0, r: 9, trail: [], dodge: 0, vx: 0 };
     roomsWalked = 0;
     distance = 0;
     scroll = 0;
@@ -185,9 +186,11 @@
     if (state !== STATE.PLAY) return;
     state = STATE.DEAD;
     shake = 18;
-    if (roomsWalked > best) { best = roomsWalked; localStorage.setItem('hl_best2', best); $best.textContent = best; }
+    const isNewBest = roomsWalked > best && roomsWalked > 0;
+    if (isNewBest) { best = roomsWalked; localStorage.setItem('hl_best2', best); $best.textContent = best; }
+    lastRooms = roomsWalked;
     $deadline.textContent = `you walked ${roomsWalked} room${roomsWalked === 1 ? '' : 's'}`;
-    $deadbest.textContent = roomsWalked >= best ? 'a new best for the house' : `best so far, ${best}`;
+    $deadbest.textContent = isNewBest ? 'a new best for the house' : `best so far, ${best}`;
     $dead.classList.add('on');
     document.getElementById('again').style.display = usedSecond ? 'none' : 'block';
   }
@@ -204,6 +207,17 @@
       light.vy *= (1 - DRAG * dt);
       light.vy = Math.max(-VMAX, Math.min(VMAX, light.vy));
       light.y += light.vy * dt;
+
+      // the light flinches sideways when a wall gets close, like the hall
+      // itself made it shy. decoration only: it is back in the doorway by
+      // the time the slab arrives.
+      let near = 1e9;
+      for (const d of doors) if (!d.passed) near = Math.min(near, Math.abs(d.y - light.y));
+      const want = Math.max(0, 1 - near / 150);
+      light.dodge += (want - light.dodge) * Math.min(1, dt * 3.2);
+      light.x += 16 * light.dodge * dt;
+      if (light.x < W * 0.14) light.x = W * 0.14;
+      if (light.x > W * 0.42) light.x = W * 0.42;
 
       light.trail.push({ y: light.y, a: 1 });
       if (light.trail.length > 14) light.trail.shift();
@@ -237,6 +251,8 @@
       }
       $run.textContent = roomsWalked;
 
+      // the light stops at the floor and the ceiling. It does NOT stop at a
+      // wall's outer edges: the ceiling is the ceiling, a wall is not.
       if (light.y < light.r + 4 || light.y > H - light.r - 4) {
         light.y = Math.max(light.r + 4, Math.min(H - light.r - 4, light.y));
         light.vy = 0;
