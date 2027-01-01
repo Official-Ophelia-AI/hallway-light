@@ -31,6 +31,18 @@ if it is below.
 
 If a bot with one rule can walk 49 rooms, a thumb with eyes can.
 
+## The second-chance button (Jan 1)
+
+A tap on the button fires the button's own handler and also bubbles to the
+window, whose pointerdown steals every tap on the death screen and starts a
+fresh run. One thumb press opened the second chance and restarted the run in
+the same gesture. `probe_button.js` replays that order. The window now ignores
+taps whose target is the button.
+
+I read the bug first as "the button is dead, stopPropagation is too late".
+The probe said the opposite and the fix is one early return. Reading is not
+testing.
+
 ## What was actually wrong
 
 Four real bugs, then a fifth that was mine and not the game's.

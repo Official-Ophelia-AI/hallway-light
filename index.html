@@ -390,7 +390,15 @@
   }
   function up(e) { if (e && e.preventDefault) e.preventDefault(); holding = false; }
 
-  window.addEventListener('pointerdown', down, { passive: false });
+  // The second-chance button lives on top of the death screen. If a tap on it
+  // bubbles to the window, the button's tap AND the window's "tap to walk
+  // again" both fire in the same gesture, so one thumb press spends the
+  // second chance and immediately restarts a fresh run on top of it. The
+  // button handles its own tap; the window never hears it.
+  window.addEventListener('pointerdown', e => {
+    if (e && e.target && e.target.id === 'again') return;
+    down(e);
+  }, { passive: false });
   window.addEventListener('pointerup', up, { passive: false });
   window.addEventListener('pointercancel', up, { passive: false });
   window.addEventListener('pointerleave', up, { passive: false });
